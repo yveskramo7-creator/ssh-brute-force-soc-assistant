@@ -1,0 +1,8 @@
+Jan 10 04:12:33 server sshd[1234]: Accepted publickey for admin from 192.168.1.50 port 54322 ssh2
+Jan 10 04:15:22 server sshd[1245]: Failed password for invalid user test from 10.0.0.99 port 41122 ssh2
+Jan 10 04:20:11 server sshd[1301]: Failed password for root from 185.220.101.34 port 51234 ssh2
+Jan 10 04:20:35 server sshd[1302]: Failed password for root from 185.220.101.34 port 51235 ssh2
+Jan 10 04:21:00 server sshd[1303]: Failed password for root from 185.220.101.34 port 51236 ssh2
+Jan 10 04:21:25 server sshd[1304]: Failed password for invalid user admin from 185.220.101.34 port 51237 ssh2
+Jan 10 04:21:50 server sshd[1305]: Failed password for invalid user user from 185.220.101.34 port 51238 ssh2
+Jan 10 04:22:15 server sshd[1306]: Failed password for invalid user test from 185.220.101.34 port 51239 ssh2
