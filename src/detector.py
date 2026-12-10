@@ -41,7 +41,7 @@ def detect_brute_force(
 
         targeted_users = sorted({e["username"] for e in entries})
         first_seen = entries[0]["timestamp"]
-        severity = "CRITICAL" if attempt_count >= 10 else "HIGHT"
+        severity = "CRITICAL" if attempt_count >= 10 else "HIGH"
 
         alerts.append(
             {

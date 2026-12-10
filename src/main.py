@@ -1,10 +1,14 @@
 """Point d'entrée principal de l'assistant SOC.
 
-Enchaîne la lecture du log, l'extraction des échecs de connexion, la
-détection de brute force sur seuil, l'affichage des alertes SOC et la
-persistence dans la base SQLite.
+Enchaîne les 5 étapes du projet :
+1. Lecture du fichier de logs
+2. Extraction des échecs de connexion SSH
+3. Détection de brute force sur seuil et affichage des alertes SOC
+4. Persistance dans la base SQLite (data/soc_alerts.db)
+5. Couche assistant IA SOC : anonymisation IP et rapport via API NVIDIA
 """
 
+from ai_analyst import generate_soc_report, sanitize_alerts
 from database import DEFAULT_DB_PATH, get_recent_alerts, init_db, save_alerts
 from detector import detect_brute_force, display_alerts
 from parser import extract_failed_logins, read_log_file
@@ -25,15 +29,14 @@ def main() -> None:
     # 3. Détection de brute force sur seuil
     alerts = detect_brute_force(failed_logins, threshold=5)
 
-    # 4. Affichage des alertes SOC
+    # Affichage des alertes SOC
     display_alerts(alerts)
 
-    # 5. Persistance dans la base SQLite
+    # 4. Persistance dans la base SQLite
     init_db(db_path)
     saved_count = save_alerts(alerts, db_path)
     print(f"\nIncidents sauvegardes dans la base SQLite : {saved_count}")
 
-    # 6. Historique récent
     recent = get_recent_alerts(limit=5, db_path=db_path)
     print(f"\nHistorique recent ({len(recent)} incident(s)) :")
     if not recent:
@@ -47,6 +50,15 @@ def main() -> None:
                 f"first_seen={row['first_seen']} | last_seen={row['last_seen']} | "
                 f"severite={row['severity']}"
             )
+
+    # 5. Couche assistant IA SOC
+    sanitized_alerts = sanitize_alerts(alerts)
+    anonymized_ips = [entry["ip"] for entry in sanitized_alerts]
+    print(f"\nIPs anonymisees envoyees a l'API IA : {anonymized_ips}")
+
+    report = generate_soc_report(alerts)
+    print("\nRapport SOC genere par l'assistant IA :")
+    print(report)
 
 
 if __name__ == "__main__":
