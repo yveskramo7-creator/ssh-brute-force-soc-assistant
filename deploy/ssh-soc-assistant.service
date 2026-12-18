@@ -1,0 +1,41 @@
+[Unit]
+Description=SSH Brute-Force SOC Assistant (surveillance temps réel)
+Documentation=file:///opt/ssh-brute-force-soc-assistant/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Utilisateur système non privilégié
+User=soc-assistant
+Group=adm
+# Répertoire de travail
+WorkingDirectory=/opt/ssh-brute-force-soc-assistant
+# Variables d'environnement depuis le fichier de configuration
+EnvironmentFile=/etc/ssh-soc-assistant/env
+# Commande de lancement (mode surveillance temps réel sur /var/log/auth.log)
+ExecStart=/usr/bin/python3 /opt/ssh-brute-force-soc-assistant/src/main.py \
+    --watch \
+    --file "${LOG_FILE:-/var/log/auth.log}" \
+    --db "${DB_PATH:-/var/lib/ssh-soc-assistant/soc_alerts.db}" \
+    --threshold "${THRESHOLD:-5}" \
+    --window "${WINDOW:-300}" \
+    --allowlist "${ALLOWLIST:-}"
+# Redémarrage automatique en cas d'échec
+Restart=on-failure
+RestartSec=5
+# Durcissement simple
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+# Écriture autorisée uniquement dans /var/lib/ssh-soc-assistant et /run
+ReadWritePaths=/var/lib/ssh-soc-assistant /run/ssh-soc-assistant
+# Limites simples
+LimitNOFILE=65536
+# Logs vers journalctl (standard output/error)
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

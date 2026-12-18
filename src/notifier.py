@@ -10,6 +10,7 @@ d'erreur ou les logs.
 """
 
 import json
+import logging
 import os
 import time as time_module
 import urllib.error
@@ -18,6 +19,8 @@ import urllib.request
 USER_AGENT = "curl/8.0"
 MAX_RETRIES = 3
 BASE_DELAY = 1  # secondes
+
+_LOGGER = logging.getLogger("ssh-soc-assistant.notifier")
 
 
 def send_webhook_alert(alert: dict, report: str) -> bool:
@@ -47,9 +50,8 @@ def send_webhook_alert(alert: dict, report: str) -> bool:
     """
     webhook_url = os.getenv("SOC_WEBHOOK_URL")
     if not webhook_url:
-        print(
-            "[INFO] SOC_WEBHOOK_URL non definie. "
-            "Notification webhook ignoree."
+        _LOGGER.info(
+            "SOC_WEBHOOK_URL non definie. Notification webhook ignoree."
         )
         return False
 
@@ -82,7 +84,9 @@ def send_webhook_alert(alert: dict, report: str) -> bool:
         try:
             with urllib.request.urlopen(request, timeout=10) as response:
                 body = response.read().decode("utf-8")
-            print(f"[WEBHOOK] Alerte envoyee avec succes (HTTP {response.status})")
+            _LOGGER.info(
+                "Alerte envoyee avec succes (HTTP %s)", response.status
+            )
             return True
         except urllib.error.HTTPError as exc:
             last_error = f"HTTP {exc.code}"
@@ -96,33 +100,31 @@ def send_webhook_alert(alert: dict, report: str) -> bool:
                         delay = BASE_DELAY * (2 ** attempt)
                 else:
                     delay = BASE_DELAY * (2 ** attempt)
-                print(
-                    f"[WEBHOOK] Rate limite (429), nouvel essai "
-                    f"dans {delay}s..."
+                _LOGGER.warning(
+                    "Rate limite (429), nouvel essai dans %ds...", delay
                 )
                 time_module.sleep(delay)
                 continue
             # Autres erreurs HTTP : pas de retry
-            print(f"[WEBHOOK] Erreur HTTP {exc.code}")
+            _LOGGER.error("Erreur HTTP %s", exc.code)
             return False
         except (urllib.error.URLError, TimeoutError) as exc:
             last_error = type(exc).__name__
             if attempt < MAX_RETRIES - 1:
                 delay = BASE_DELAY * (2 ** attempt)
-                print(
-                    f"[WEBHOOK] Erreur reseau, nouvel essai "
-                    f"dans {delay}s..."
+                _LOGGER.warning(
+                    "Erreur reseau, nouvel essai dans %ds...", delay
                 )
                 time_module.sleep(delay)
                 continue
-            print(
-                f"[WEBHOOK] Echec de l'envoi apres {MAX_RETRIES} "
-                f"tentatives (derniere erreur : {last_error})"
+            _LOGGER.error(
+                "Echec de l'envoi apres %d tentatives "
+                "(derniere erreur : %s)", MAX_RETRIES, last_error
             )
             return False
 
-    print(
-        f"[WEBHOOK] Echec de l'envoi apres {MAX_RETRIES} "
-        f"tentatives (derniere erreur : {last_error})"
+    _LOGGER.error(
+        "Echec de l'envoi apres %d tentatives "
+        "(derniere erreur : %s)", MAX_RETRIES, last_error
     )
     return False

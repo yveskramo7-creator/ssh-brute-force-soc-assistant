@@ -7,17 +7,40 @@ Modes d'exécution :
     2 secondes), détection de franchissement de seuil par IP dans une
     fenêtre glissante, sauvegarde SQLite et notification webhook
     (une seule alerte par IP par fenêtre).
+
+Les journaux applicatifs utilisent le module standard `logging` avec
+horodatage UTC, compatibles journalctl/systemd.
 """
 
 import argparse
+import logging
+import logging.handlers
 import os
 import time
+from datetime import timezone, datetime
 
 from ai_analyst import generate_offline_report, sanitize_alerts
 from database import DEFAULT_DB_PATH, get_recent_alerts, init_db, save_alerts
 from detector import detect_brute_force, display_alerts
 from notifier import send_webhook_alert
 from parser import extract_failed_logins, read_log_file
+
+
+# --- Configuration du logging (UTC, journalctl compatible) ---
+_LOGGER = logging.getLogger("ssh-soc-assistant")
+_LOGGER.setLevel(logging.INFO)
+
+# Handler stdout (capturé par systemd/journalctl)
+_handler = logging.StreamHandler()
+_handler.setLevel(logging.INFO)
+_formatter = logging.Formatter(
+    fmt="%(asctime)s %(levelname)s [ssh-soc-assistant] %(message)s",
+    datefmt="%Y-%m-%dT%H:%M:%SZ",
+)
+_formatter.converter = lambda *args: datetime.now(timezone.utc).timetuple()
+_handler.setFormatter(_formatter)
+_LOGGER.addHandler(_handler)
+_LOGGER.propagate = False
 
 
 def parse_allowlist(spec: str | None) -> set[str]:
@@ -48,9 +71,8 @@ def parse_allowlist(spec: str | None) -> set[str]:
                     if ip and not ip.startswith("#"):
                         ips.add(ip)
         except OSError:
-            print(
-                f"[ERREUR] Impossible de lire le fichier d'allowlist "
-                f"'{path_spec}'."
+            _LOGGER.error(
+                "Impossible de lire le fichier d'allowlist '%s'.", path_spec
             )
             return set()
         return ips
@@ -91,11 +113,11 @@ def run_normal_mode(
     """Exécute le pipeline classique en une passe."""
     # 1. Lecture du fichier de logs
     lines = read_log_file(file_path)
-    print(f"Nombre de lignes chargees : {len(lines)}\n")
+    _LOGGER.info("Nombre de lignes chargees : %d", len(lines))
 
     # 2. Extraction des tentatives échouées
     failed_logins = extract_failed_logins(lines)
-    print(f"Tentatives d'echec detectees : {len(failed_logins)}\n")
+    _LOGGER.info("Tentatives d'echec detectees : %d", len(failed_logins))
 
     # 3. Détection de brute force sur seuil (fenetre glissante + allowlist)
     alerts = detect_brute_force(
@@ -105,36 +127,40 @@ def run_normal_mode(
         allowlist=allowlist,
     )
 
-    # Affichage des alertes SOC
+    # Affichage des alertes SOC (conservé en print pour lisibilité terminal)
     display_alerts(alerts)
 
     # 4. Persistance dans la base SQLite
     init_db(db_path)
     saved_count = save_alerts(alerts, db_path)
-    print(f"\nIncidents sauvegardes dans la base SQLite : {saved_count}")
+    _LOGGER.info(
+        "Incidents sauvegardes dans la base SQLite : %d", saved_count
+    )
 
     recent = get_recent_alerts(limit=5, db_path=db_path)
-    print(f"\nHistorique recent ({len(recent)} incident(s)) :")
+    _LOGGER.info("Historique recent (%d incident(s)) :", len(recent))
     if not recent:
-        print("  Aucun incident enregistre.")
+        _LOGGER.info("  Aucun incident enregistre.")
     else:
         for row in recent:
-            print(
-                f"  id={row['id']} | recorded_at={row['recorded_at']} | "
-                f"ip={row['source_ip']} | echecs={row['attempt_count']} | "
-                f"utilisateurs={row['targeted_users']} | "
-                f"first_seen={row['first_seen']} | last_seen={row['last_seen']} | "
-                f"severite={row['severity']}"
+            _LOGGER.info(
+                "  id=%s | recorded_at=%s | ip=%s | echecs=%s | "
+                "utilisateurs=%s | first_seen=%s | last_seen=%s | "
+                "severite=%s",
+                row["id"], row["recorded_at"], row["source_ip"],
+                row["attempt_count"], row["targeted_users"],
+                row["first_seen"], row["last_seen"], row["severity"],
             )
 
     # 5. Couche assistant IA SOC (ou hors-ligne)
     sanitized_alerts = sanitize_alerts(alerts)
     anonymized_ips = [entry["ip"] for entry in sanitized_alerts]
-    print(f"\nIPs anonymisees envoyees a l'API IA : {anonymized_ips}")
+    _LOGGER.info(
+        "IPs anonymisees envoyees a l'API IA : %s", anonymized_ips
+    )
 
     report = generate_offline_report(sanitized_alerts)
-    print("\nRapport SOC :")
-    print(report)
+    _LOGGER.info("Rapport SOC :\n%s", report)
 
 
 def run_watch_mode(
@@ -162,12 +188,11 @@ def run_watch_mode(
     previous_inode: int | None = None
     previous_size: int | None = None
 
-    print(
-        f"[WATCH] Surveillance de {file_path} "
-        f"(seuil={threshold}, fenêtre={window_seconds}s, toutes les 2s)",
-        flush=True,
+    _LOGGER.info(
+        "Surveillance de %s (seuil=%s, fenêtre=%ss, toutes les 2s)",
+        file_path, threshold, window_seconds,
     )
-    print("[WATCH] Ctrl+C pour arrêter.\n", flush=True)
+    _LOGGER.info("Ctrl+C pour arreter.")
 
     try:
         while True:
@@ -177,38 +202,31 @@ def run_watch_mode(
                 current_inode = stat.st_ino
                 current_size = stat.st_size
             except FileNotFoundError:
-                print(
-                    f"[WATCH] Fichier {file_path} introuvable. "
-                    "Nouvel essai dans 2s...",
-                    flush=True,
+                _LOGGER.warning(
+                    "Fichier %s introuvable. Nouvel essai dans 2s...",
+                    file_path,
                 )
                 time.sleep(2)
                 continue
             except PermissionError:
-                print(
-                    f"[WATCH] Permission de lecture refusée pour "
-                    f"{file_path}.",
-                    flush=True,
+                _LOGGER.error(
+                    "Permission de lecture refusée pour %s.", file_path
                 )
                 return
 
             rotated = False
             if previous_inode is not None and current_inode != previous_inode:
                 rotated = True
-                print(
-                    f"[WATCH] Rotation de {file_path} détectée "
-                    f"(nouvel inode). Réouverture.",
-                    flush=True,
+                _LOGGER.info(
+                    "Rotation de %s détectée (nouvel inode). Réouverture.",
+                    file_path,
                 )
             elif (
                 previous_size is not None
                 and current_size < previous_size
             ):
                 rotated = True
-                print(
-                    f"[WATCH] Troncature de {file_path} détectée.",
-                    flush=True,
-                )
+                _LOGGER.warning("Troncature de %s détectée.", file_path)
 
             previous_inode = current_inode
             previous_size = current_size
@@ -239,13 +257,12 @@ def run_watch_mode(
                     report = generate_offline_report(sanitized)
 
                     # Affichage alerte temps réel
-                    print(
-                        f"\n[ALERTE TEMPS REEL] IP={alert['ip']} | "
-                        f"echecs={alert['attempt_count']} | "
-                        f"utilisateurs={', '.join(alert['targeted_users'])} | "
-                        f"severite={alert['severity']} | "
-                        f"sauvegarde SQLite={saved} incident(s)",
-                        flush=True,
+                    _LOGGER.warning(
+                        "ALERTE TEMPS REEL ip=%s echecs=%s "
+                        "utilisateurs=%s severite=%s sauvegarde_sqlite=%s",
+                        alert["ip"], alert["attempt_count"],
+                        ", ".join(alert["targeted_users"]),
+                        alert["severity"], saved,
                     )
 
                     # Notification webhook
@@ -266,7 +283,7 @@ def run_watch_mode(
             time.sleep(2)
 
     except KeyboardInterrupt:
-        print("\n[WATCH] Arrêt de la surveillance.")
+        _LOGGER.info("Arret de la surveillance.")
 
 
 def main() -> None:
@@ -313,7 +330,9 @@ def main() -> None:
 
     allowlist = parse_allowlist(args.allowlist)
     if allowlist:
-        print(f"[INFO] Allowlist activee : {len(allowlist)} IP exclue(s)")
+        _LOGGER.info(
+            "Allowlist activee : %d IP exclue(s)", len(allowlist)
+        )
 
     if args.watch:
         run_watch_mode(
